@@ -2,6 +2,7 @@
 (function(){
 const CFG={apiKey:"AIzaSyA-Jp7kYhAD7xlwACJGIFunbz_wCgdnSyM",authDomain:"financerto-8b423.firebaseapp.com",projectId:"financerto-8b423",storageBucket:"financerto-8b423.firebasestorage.app",messagingSenderId:"532166959788",appId:"1:532166959788:web:b11d9459d07ffd5c20f509"};
 const K2="financerto_sync";
+const CHAVE_AVISOS="BE_vX_jKyOm-2g7fYi9D9BBBdjq6hgAoQPBUu14UbB2Rg0wNOsCSAuYLNNgNGa6Kxv4rtPkhOTdumgtZUtKiKTA";
 const COFRE_PADRAO={nome:"Reserva de emergência",alvo:2000,pct:10,dia:30};
 let auth=null,db=null,user=null,parar=null,visto=null,estado="",ocupado=false;
 let sync=ler();
@@ -99,7 +100,7 @@ async function prepara(){
       try{await entrarCaderno(c)}catch(e){console.error(e);alert("Não consegui entrar com esse código.")}
       if(!sync.cad){ocupado=false;return prepara()}
     }
-    if(sync.cad)escuta();
+    if(sync.cad){escuta();if(sync.aviso&&temAvisos()&&Notification.permission==="granted")registraAvisos().catch(e=>console.error(e))}
   }catch(e){falha(e)}
   ocupado=false;render();
 }
@@ -164,9 +165,41 @@ async function removerConvidados(){
   if(!confirm("Tirar o acesso de todas as pessoas convidadas? Elas deixam de ver este caderno."))return;
   try{await db.collection("cadernos").doc(sync.cad).update({membros:[user.uid]});alert("Acesso removido.")}catch(e){console.error(e);alert("Não consegui remover.")}
 }
+// avisos no celular: guarda o "endereço" deste aparelho na conta
+const temAvisos=()=>"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
+async function aparelho(){
+  const reg=await navigator.serviceWorker.ready;
+  let a=await reg.pushManager.getSubscription();
+  if(!a){const b=atob(CHAVE_AVISOS.replace(/-/g,"+").replace(/_/g,"/")+"=");a=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(b,c=>c.charCodeAt(0))})}
+  const h=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(a.endpoint));
+  return{a,id:[...new Uint8Array(h)].slice(0,10).map(x=>x.toString(16).padStart(2,"0")).join("")};
+}
+async function registraAvisos(){
+  const {a,id}=await aparelho();
+  await db.collection("usuarios").doc(user.uid).update({["avisos."+id]:limpa(a.toJSON())});
+  sync.aviso=true;grava();
+}
+async function ativarAvisos(){
+  try{
+    const p=await Notification.requestPermission();
+    if(p!=="granted"){alert("Os avisos estão bloqueados. No iPhone, abra Ajustes > Notificações > FinanCerto e permita.");return}
+    await registraAvisos();render();alert("Pronto! Este celular vai receber os avisos.");
+  }catch(e){console.error(e);alert("Não consegui ativar os avisos. Confira a internet e tente de novo.")}
+}
+async function desligaAvisos(){
+  try{if(!temAvisos()||!sync.aviso)return;const {a,id}=await aparelho();
+    await db.collection("usuarios").doc(user.uid).update({["avisos."+id]:firebase.firestore.FieldValue.delete()});await a.unsubscribe()}catch(e){console.error(e)}
+}
+function cardAvisos(){
+  const t='<div class="card"><h3>Avisos no celular</h3><p class="mut" style="margin:0">Contas a pagar: avisa 5 dias antes, 3 dias antes e no dia, por volta das 8h.</p>';
+  if(!temAvisos())return t+'<div class="warn" style="margin:12px 0 0">No iPhone, abra o app pelo <b>ícone da tela inicial</b> para ativar.</div></div>';
+  if(Notification.permission==="granted"&&sync.aviso)return t+'<p style="margin:12px 0 0;font-weight:700">✅ Avisos ativados neste celular</p></div>';
+  return t+'<button class="btn" onclick="nuvem.avisos()">Ativar avisos</button></div>';
+}
 async function sair(){
   if(estado!=="semacesso"&&pendente()){alert("Ainda há mudanças sem enviar. Conecte na internet, espere aparecer \"Tudo salvo\" e tente de novo.");return}
   if(!confirm("Sair da conta? Os lançamentos continuam guardados na sua conta e somem deste aparelho até você entrar de novo."))return;
+  await desligaAvisos();
   if(parar)parar();parar=null;visto=null;
   D=vazio();sync={};grava();save();await auth.signOut();S.pessoa="casal";render();quiz(1);
 }
@@ -184,11 +217,11 @@ window.nuvemCard=function(){
   const st=estado==="ok"?"✅ Tudo salvo":estado==="erro"?"⚠️ Sem conexão com a conta":"⏳ Sincronizando...";
   return`<div class="card"><h3>Minha conta</h3><b style="word-break:break-all">${esc(user.email)}</b><p class="mut">${st}${sync.membros>1?" · caderno com "+sync.membros+" pessoas":""}</p>
   <button class="btn" onclick="nuvem.convidar()">Convidar pessoa</button><button class="btn g" onclick="nuvem.codigo()">Tenho um convite</button>
-  ${sync.dono&&sync.membros>1?'<button class="btn r" onclick="nuvem.remover()">Remover convidados</button>':""}<button class="btn g" onclick="nuvem.sair()">Sair da conta</button></div>`;
+  ${sync.dono&&sync.membros>1?'<button class="btn r" onclick="nuvem.remover()">Remover convidados</button>':""}<button class="btn g" onclick="nuvem.sair()">Sair da conta</button></div>${cardAvisos()}`;
 };
 window.nuvem={tela:telaConta,voltar:voltaInicio,criar:()=>acessa("createUserWithEmailAndPassword"),entrar:()=>acessa("signInWithEmailAndPassword"),
   esqueci:async()=>{const e=val("ae");if(!e){alert("Escreva o seu e-mail e toque de novo em \"Esqueci a senha\".");return}try{await auth.sendPasswordResetEmail(e);alert("Se esse e-mail tiver conta, chega uma mensagem para criar outra senha. Olhe também o spam.")}catch(x){erro(x)}},
-  convidar,compartilhar,codigo:digitarCodigo,usarCodigo,remover:removerConvidados,sair,recomecar};
+  convidar,compartilhar,codigo:digitarCodigo,usarCodigo,remover:removerConvidados,sair,recomecar,avisos:ativarAvisos};
 
 if(window.firebase){
   firebase.initializeApp(CFG);auth=firebase.auth();db=firebase.firestore();auth.languageCode="pt-BR";

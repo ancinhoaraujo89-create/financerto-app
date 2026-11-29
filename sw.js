@@ -1,4 +1,8 @@
-const C="financerto-v2";
+const C="financerto-v3";
+self.addEventListener("push",e=>{let d={};try{d=e.data.json()}catch(x){}
+  e.waitUntil(self.registration.showNotification(d.titulo||"FinanCerto",{body:d.texto||"",tag:d.tag,icon:"icon-v2-180.png"}))});
+self.addEventListener("notificationclick",e=>{e.notification.close();
+  e.waitUntil(self.clients.matchAll({type:"window",includeUncontrolled:true}).then(l=>l.length?l[0].focus():self.clients.openWindow("./")))});
 self.addEventListener("install",e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(["./","index.html","nuvem.js","logo.png","icon-192.png","manifest.json"])));self.skipWaiting()});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))));self.clients.claim()});
 self.addEventListener("fetch",e=>{
